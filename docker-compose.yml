@@ -1,0 +1,80 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: email-rag-bot-postgres
+    environment:
+      POSTGRES_DB: email_rag_bot
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - email-rag-bot-network
+
+  # Redis Cache
+  redis:
+    image: redis:7-alpine
+    container_name: email-rag-bot-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - email-rag-bot-network
+
+  # Backend API (for development)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: email-rag-bot-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/email_rag_bot
+      - REDIS_URL=redis://redis:6379/0
+      - CHROMADB_PATH=./data/chromadb
+      - APP_ENV=development
+      - LOG_LEVEL=INFO
+    volumes:
+      - ./backend:/app
+      - backend_data:/app/data
+      - backend_chromadb:/app/data/chromadb
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - email-rag-bot-network
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  backend_data:
+    driver: local
+  backend_chromadb:
+    driver: local
+
+networks:
+  email-rag-bot-network:
+    driver: bridge

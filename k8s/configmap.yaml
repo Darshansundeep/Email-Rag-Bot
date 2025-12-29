@@ -1,0 +1,71 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: email-rag-bot-config
+  namespace: email-rag-bot
+data:
+  # PostgreSQL Configuration
+  POSTGRES_DB: "email_rag_bot"
+  POSTGRES_HOST: "postgres-service"
+  POSTGRES_PORT: "5432"
+  
+  # PostgreSQL Optimization Settings
+  POSTGRES_SHARED_BUFFERS: "256MB"
+  POSTGRES_MAX_CONNECTIONS: "200"
+  POSTGRES_WORK_MEM: "4MB"
+  POSTGRES_EFFECTIVE_CACHE_SIZE: "1GB"
+  POSTGRES_MAINTENANCE_WORK_MEM: "64MB"
+  POSTGRES_CHECKPOINT_COMPLETION_TARGET: "0.9"
+  POSTGRES_WAL_BUFFERS: "16MB"
+  POSTGRES_DEFAULT_STATISTICS_TARGET: "100"
+  POSTGRES_RANDOM_PAGE_COST: "1.1"
+  POSTGRES_EFFECTIVE_IO_CONCURRENCY: "200"
+  POSTGRES_MAX_WORKER_PROCESSES: "4"
+  POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER: "2"
+  POSTGRES_MAX_PARALLEL_WORKERS: "4"
+  
+  # Redis Configuration
+  REDIS_HOST: "redis-service"
+  REDIS_PORT: "6379"
+  REDIS_MAX_MEMORY: "512mb"
+  REDIS_MAXMEMORY_POLICY: "allkeys-lru"
+  REDIS_SAVE: "900 1 300 10 60 10000"
+  
+  # ChromaDB Configuration
+  CHROMADB_HOST: "chromadb-service"
+  CHROMADB_PORT: "8000"
+  CHROMADB_COLLECTION: "email_embeddings"
+  
+  # Application Configuration
+  APP_ENV: "production"
+  LOG_LEVEL: "INFO"
+  UPLOAD_DIR: "/app/uploads"
+  REPORTS_DIR: "/app/reports"
+  
+  # Rate Limiting
+  RATE_LIMIT_REQUESTS: "100"
+  RATE_LIMIT_PERIOD: "60"
+  
+  # JWT Configuration
+  JWT_EXPIRATION: "86400"
+  
+  # Frontend Configuration
+  FRONTEND_API_URL: "http://backend-service:8000"
+  
+  # Monitoring Configuration
+  PROMETHEUS_RETENTION: "30d"
+  
+  # Backup Configuration
+  BACKUP_RETENTION_DAYS: "30"
+  BACKUP_SCHEDULE: "0 2 * * *"
+  
+  # Resource Limits
+  BACKEND_CPU_LIMIT: "2"
+  BACKEND_MEMORY_LIMIT: "2Gi"
+  BACKEND_CPU_REQUEST: "500m"
+  BACKEND_MEMORY_REQUEST: "512Mi"
+  
+  FRONTEND_CPU_LIMIT: "1"
+  FRONTEND_MEMORY_LIMIT: "512Mi"
+  FRONTEND_CPU_REQUEST: "250m"
+  FRONTEND_MEMORY_REQUEST: "128Mi"

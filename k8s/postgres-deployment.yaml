@@ -1,0 +1,170 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: email-rag-bot
+  labels:
+    app: postgres
+    component: database
+spec:
+  serviceName: postgres-service
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+  template:
+    metadata:
+      labels:
+        app: postgres
+        component: database
+    spec:
+      containers:
+      - name: postgres
+        image: postgres:15-alpine
+        ports:
+        - containerPort: 5432
+          name: postgres
+        env:
+        - name: POSTGRES_DB
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: POSTGRES_DB
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: POSTGRES_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: POSTGRES_PASSWORD
+        - name: POSTGRES_HOST_AUTH_METHOD
+          value: "scram-sha-256"
+        - name: PGDATA
+          value: /var/lib/postgresql/data/pgdata
+        volumeMounts:
+        - name: postgres-storage
+          mountPath: /var/lib/postgresql/data
+        - name: postgres-init
+          mountPath: /docker-entrypoint-initdb.d
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "2Gi"
+            cpu: "1"
+        livenessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - $(POSTGRES_USER)
+            - -d
+            - $(POSTGRES_DB)
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+        readinessProbe:
+          exec:
+            command:
+            - pg_isready
+            - -U
+            - $(POSTGRES_USER)
+            - -d
+            - $(POSTGRES_DB)
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 5
+          failureThreshold: 3
+        command:
+        - postgres
+        - -c
+        - shared_buffers=$(POSTGRES_SHARED_BUFFERS)
+        - -c
+        - max_connections=$(POSTGRES_MAX_CONNECTIONS)
+        - -c
+        - work_mem=$(POSTGRES_WORK_MEM)
+        - -c
+        - effective_cache_size=$(POSTGRES_EFFECTIVE_CACHE_SIZE)
+        - -c
+        - maintenance_work_mem=$(POSTGRES_MAINTENANCE_WORK_MEM)
+        - -c
+        - checkpoint_completion_target=$(POSTGRES_CHECKPOINT_COMPLETION_TARGET)
+        - -c
+        - wal_buffers=$(POSTGRES_WAL_BUFFERS)
+        - -c
+        - default_statistics_target=$(POSTGRES_DEFAULT_STATISTICS_TARGET)
+        - -c
+        - random_page_cost=$(POSTGRES_RANDOM_PAGE_COST)
+        - -c
+        - effective_io_concurrency=$(POSTGRES_EFFECTIVE_IO_CONCURRENCY)
+        - -c
+        - max_worker_processes=$(POSTGRES_MAX_WORKER_PROCESSES)
+        - -c
+        - max_parallel_workers_per_gather=$(POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER)
+        - -c
+        - max_parallel_workers=$(POSTGRES_MAX_PARALLEL_WORKERS)
+        envFrom:
+        - configMapRef:
+            name: email-rag-bot-config
+      volumes:
+      - name: postgres-init
+        configMap:
+          name: postgres-init-config
+  volumeClaimTemplates:
+  - metadata:
+      name: postgres-storage
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      storageClassName: standard
+      resources:
+        requests:
+          storage: 10Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-service
+  namespace: email-rag-bot
+  labels:
+    app: postgres
+    component: database
+spec:
+  type: ClusterIP
+  ports:
+  - port: 5432
+    targetPort: 5432
+    protocol: TCP
+    name: postgres
+  selector:
+    app: postgres
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: postgres-hpa
+  namespace: email-rag-bot
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: postgres
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80

@@ -1,0 +1,181 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: backup-job
+  namespace: email-rag-bot
+  labels:
+    app: backup
+    component: backup
+spec:
+  schedule: "0 2 * * *"  # Run daily at 2 AM
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 3
+      activeDeadlineSeconds: 3600  # 1 hour timeout
+      template:
+        metadata:
+          labels:
+            app: backup
+            component: backup
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: backup
+            image: postgres:15-alpine
+            command:
+            - /bin/sh
+            - -c
+            - |
+              set -e
+              
+              # Install required tools
+              apk add --no-cache redis-tools curl gzip tar
+              
+              # Configuration
+              BACKUP_DIR="/backups"
+              DATE=$(date +%Y%m%d_%H%M%S)
+              RETENTION_DAYS=30
+              
+              # Create backup directory
+              mkdir -p "${BACKUP_DIR}/postgres"
+              mkdir -p "${BACKUP_DIR}/redis"
+              mkdir -p "${BACKUP_DIR}/chromadb"
+              mkdir -p "${BACKUP_DIR}/app_data"
+              
+              echo "[$(date)] Starting backup process..."
+              
+              # PostgreSQL Backup
+              echo "[$(date)] Backing up PostgreSQL database..."
+              PGPASSWORD="${POSTGRES_PASSWORD}" pg_dump \
+                -h postgres-service \
+                -p 5432 \
+                -U ${POSTGRES_USER} \
+                -d ${POSTGRES_DB} \
+                -F c \
+                -f "${BACKUP_DIR}/postgres/postgres_${DATE}.dump"
+              
+              gzip "${BACKUP_DIR}/postgres/postgres_${DATE}.dump"
+              echo "[$(date)] PostgreSQL backup completed"
+              
+              # Redis Backup
+              echo "[$(date)] Backing up Redis data..."
+              redis-cli -h redis-service -p 6379 -a ${REDIS_PASSWORD} BGSAVE
+              sleep 5
+              
+              # Copy Redis RDB from Redis pod
+              kubectl exec -n email-rag-bot redis-0 -- cat /data/dump.rdb > "${BACKUP_DIR}/redis/redis_${DATE}.rdb" 2>/dev/null || true
+              
+              if [ -f "${BACKUP_DIR}/redis/redis_${DATE}.rdb" ]; then
+                gzip "${BACKUP_DIR}/redis/redis_${DATE}.rdb"
+                echo "[$(date)] Redis backup completed"
+              else
+                echo "[$(date)] Redis backup skipped (RDB not available)"
+              fi
+              
+              # ChromaDB Backup
+              echo "[$(date)] Backing up ChromaDB data..."
+              kubectl exec -n email-rag-bot chromadb-0 -- tar -czf - /chroma/chroma > "${BACKUP_DIR}/chromadb/chromadb_${DATE}.tar.gz" 2>/dev/null || true
+              
+              if [ -f "${BACKUP_DIR}/chromadb/chromadb_${DATE}.tar.gz" ]; then
+                echo "[$(date)] ChromaDB backup completed"
+              else
+                echo "[$(date)] ChromaDB backup skipped"
+              fi
+              
+              # Application Data Backup
+              echo "[$(date)] Backing up application data..."
+              kubectl exec -n email-rag-bot $(kubectl get pod -n email-rag-bot -l app=backend -o jsonpath='{.items[0].metadata.name}') -- tar -czf - /app/uploads > "${BACKUP_DIR}/app_data/uploads_${DATE}.tar.gz" 2>/dev/null || true
+              kubectl exec -n email-rag-bot $(kubectl get pod -n email-rag-bot -l app=backend -o jsonpath='{.items[0].metadata.name}') -- tar -czf - /app/reports > "${BACKUP_DIR}/app_data/reports_${DATE}.tar.gz" 2>/dev/null || true
+              
+              echo "[$(date)] Application data backup completed"
+              
+              # Cleanup old backups
+              echo "[$(date)] Cleaning up backups older than ${RETENTION_DAYS} days..."
+              find "${BACKUP_DIR}" -name "*.gz" -mtime +${RETENTION_DAYS} -delete
+              find "${BACKUP_DIR}" -name "*.rdb" -mtime +${RETENTION_DAYS} -delete
+              find "${BACKUP_DIR}" -name "*.dump" -mtime +${RETENTION_DAYS} -delete
+              
+              # Upload to S3 (optional)
+              if [ -n "${AWS_ACCESS_KEY_ID}" ] && [ -n "${AWS_SECRET_ACCESS_KEY}" ] && [ -n "${S3_BUCKET}" ]; then
+                echo "[$(date)] Uploading backups to S3..."
+                apk add --no-cache aws-cli
+                
+                aws s3 sync "${BACKUP_DIR}" "s3://${S3_BUCKET}/email-rag-bot-backups/" \
+                  --region "${AWS_REGION:-us-east-1}" \
+                  --delete
+                
+                echo "[$(date)] S3 upload completed"
+              fi
+              
+              echo "[$(date)] Backup process completed successfully!"
+            env:
+            - name: POSTGRES_HOST
+              value: "postgres-service"
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: email-rag-bot-secret
+                  key: POSTGRES_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: email-rag-bot-secret
+                  key: POSTGRES_PASSWORD
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef:
+                  name: email-rag-bot-config
+                  key: POSTGRES_DB
+            - name: REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: email-rag-bot-secret
+                  key: REDIS_PASSWORD
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: email-rag-bot-secret
+                  key: AWS_ACCESS_KEY_ID
+                  optional: true
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: email-rag-bot-secret
+                  key: AWS_SECRET_ACCESS_KEY
+                  optional: true
+            - name: AWS_REGION
+              valueFrom:
+                configMapKeyRef:
+                  name: email-rag-bot-config
+                  key: AWS_REGION
+                  optional: true
+            - name: S3_BUCKET
+              valueFrom:
+                secretKeyRef:
+                  name: email-rag-bot-secret
+                  key: S3_BUCKET
+                  optional: true
+            volumeMounts:
+            - name: backup-storage
+              mountPath: /backups
+          volumes:
+          - name: backup-storage
+            persistentVolumeClaim:
+              claimName: backup-pvc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backup-pvc
+  namespace: email-rag-bot
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 50Gi

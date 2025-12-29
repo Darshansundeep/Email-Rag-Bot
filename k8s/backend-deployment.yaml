@@ -1,0 +1,251 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: email-rag-bot
+  labels:
+    app: backend
+    component: api
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+        component: api
+    spec:
+      containers:
+      - name: backend
+        image: email-rag-bot/backend:latest
+        imagePullPolicy: Always
+        ports:
+        - containerPort: 8000
+          name: http
+          protocol: TCP
+        env:
+        - name: DATABASE_URL
+          value: "postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@$(POSTGRES_HOST):$(POSTGRES_PORT)/$(POSTGRES_DB)"
+        - name: REDIS_URL
+          value: "redis://:$(REDIS_PASSWORD)@$(REDIS_HOST):$(REDIS_PORT)/0"
+        - name: CHROMADB_HOST
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: CHROMADB_HOST
+        - name: CHROMADB_PORT
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: CHROMADB_PORT
+        - name: CHROMADB_AUTH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: CHROMADB_AUTH_TOKEN
+        - name: APP_ENV
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: APP_ENV
+        - name: LOG_LEVEL
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: LOG_LEVEL
+        - name: UPLOAD_DIR
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: UPLOAD_DIR
+        - name: REPORTS_DIR
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: REPORTS_DIR
+        - name: RATE_LIMIT_REQUESTS
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: RATE_LIMIT_REQUESTS
+        - name: RATE_LIMIT_PERIOD
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: RATE_LIMIT_PERIOD
+        - name: JWT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: JWT_SECRET
+        - name: JWT_EXPIRATION
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: JWT_EXPIRATION
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: OPENAI_API_KEY
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: ANTHROPIC_API_KEY
+        - name: GOOGLE_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: GOOGLE_CLIENT_ID
+        - name: GOOGLE_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: GOOGLE_CLIENT_SECRET
+        - name: MICROSOFT_CLIENT_ID
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: MICROSOFT_CLIENT_ID
+        - name: MICROSOFT_CLIENT_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: MICROSOFT_CLIENT_SECRET
+        envFrom:
+        - secretRef:
+            name: email-rag-bot-secret
+        volumeMounts:
+        - name: backend-uploads
+          mountPath: /app/uploads
+        - name: backend-reports
+          mountPath: /app/reports
+        - name: backend-logs
+          mountPath: /app/logs
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "2Gi"
+            cpu: "2"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 40
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 10
+          failureThreshold: 3
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 10
+          periodSeconds: 10
+          timeoutSeconds: 10
+          failureThreshold: 30
+      volumes:
+      - name: backend-uploads
+        persistentVolumeClaim:
+          claimName: backend-uploads-pvc
+      - name: backend-reports
+        persistentVolumeClaim:
+          claimName: backend-reports-pvc
+      - name: backend-logs
+        persistentVolumeClaim:
+          claimName: backend-logs-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-service
+  namespace: email-rag-bot
+  labels:
+    app: backend
+    component: api
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8000
+    targetPort: 8000
+    protocol: TCP
+    name: http
+  selector:
+    app: backend
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: backend-hpa
+  namespace: email-rag-bot
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: backend
+  minReplicas: 2
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backend-uploads-pvc
+  namespace: email-rag-bot
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backend-reports-pvc
+  namespace: email-rag-bot
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: backend-logs-pvc
+  namespace: email-rag-bot
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: standard
+  resources:
+    requests:
+      storage: 2Gi

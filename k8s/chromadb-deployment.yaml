@@ -1,0 +1,122 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chromadb
+  namespace: email-rag-bot
+  labels:
+    app: chromadb
+    component: vector-db
+spec:
+  serviceName: chromadb-service
+  replicas: 1
+  selector:
+    matchLabels:
+      app: chromadb
+  template:
+    metadata:
+      labels:
+        app: chromadb
+        component: vector-db
+    spec:
+      containers:
+      - name: chromadb
+        image: chromadb/chroma:latest
+        ports:
+        - containerPort: 8000
+          name: chromadb
+        env:
+        - name: CHROMA_SERVER_AUTH_CREDENTIALS
+          valueFrom:
+            secretKeyRef:
+              name: email-rag-bot-secret
+              key: CHROMADB_AUTH_TOKEN
+        - name: CHROMA_SERVER_AUTH_PROVIDER
+          value: "chromadb.auth.token.TokenAuthServerProvider"
+        - name: CHROMA_SERVER_AUTH_TOKEN_TRANSPORT_HEADER
+          value: "X-Chroma-Token"
+        - name: CHROMA_SERVER_NO_CORS
+          value: "1"
+        - name: CHROMADB_COLLECTION
+          valueFrom:
+            configMapKeyRef:
+              name: email-rag-bot-config
+              key: CHROMADB_COLLECTION
+        volumeMounts:
+        - name: chromadb-storage
+          mountPath: /chroma/chroma
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "2Gi"
+            cpu: "1"
+        livenessProbe:
+          httpGet:
+            path: /api/v1/heartbeat
+            port: 8000
+          initialDelaySeconds: 40
+          periodSeconds: 30
+          timeoutSeconds: 10
+          failureThreshold: 3
+        readinessProbe:
+          httpGet:
+            path: /api/v1/heartbeat
+            port: 8000
+          initialDelaySeconds: 20
+          periodSeconds: 10
+          timeoutSeconds: 10
+          failureThreshold: 3
+  volumeClaimTemplates:
+  - metadata:
+      name: chromadb-storage
+    spec:
+      accessModes: [ "ReadWriteOnce" ]
+      storageClassName: standard
+      resources:
+        requests:
+          storage: 20Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chromadb-service
+  namespace: email-rag-bot
+  labels:
+    app: chromadb
+    component: vector-db
+spec:
+  type: ClusterIP
+  ports:
+  - port: 8000
+    targetPort: 8000
+    protocol: TCP
+    name: chromadb
+  selector:
+    app: chromadb
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: chromadb-hpa
+  namespace: email-rag-bot
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: StatefulSet
+    name: chromadb
+  minReplicas: 1
+  maxReplicas: 2
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
+  - type: Resource
+    resource:
+      name: memory
+      target:
+        type: Utilization
+        averageUtilization: 80
